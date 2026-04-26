@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html lang="ru">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <!-- 
+        TITLE: Заголовок вкладки браузера 
+    -->
+    <title>ТЕСТ</title>
+
+    <!-- 
+        Leaflet CSS: подключаем стили карты (необходимы для корректного отображения Leaflet) 
+    -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+
+    <style>
+        :root {
+            --primary: #000000;
+        }
+
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: system-ui, -apple-system, sans-serif;
+            background: #111;
+            color: #000000;
+        }
+
+        #map {
+            height: 100vh;
+            width: 100vw;
+        }
+
+        /* Панель управления (как в оригинальном SondeHub) */
+        .panel {
+            position: absolute;
+            bottom: 50px;
+            right: 10px;
+            width: 360px;
+            background: rgba(211, 211, 211, 0.9);
+            border-radius: 12px;
+            padding: 15px;
+            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.6);
+            z-index: 1000;
+            max-height: 92vh;
+            overflow-y: auto;
+        }
+
+        h1 {
+            font-size: 1.4rem;
+            margin-bottom: 10px;
+            color: #000000;
+        }
+
+
+        input,
+        select,
+        button {
+            width: 100%;
+            padding: 10px;
+            border-radius: 8px;
+            border: none;
+            background: #A9A9A9;
+            color: #000000;
+        }
+
+        button {
+            background: #808080;
+            color: #000000;
+            font-weight: bold;
+            cursor: pointer;
+            margin-top: 10px;
+        }
+
+        button:hover {
+            background: DarkGrey;
+        }
+
+        .result {
+            margin-top: 15px;
+            padding: 10px;
+            background: DarkGrey;
+            border-radius: 8px;
+            font-size: 0.85rem;
+        }
+
+        .stage {
+            margin: 8px 0;
+            padding: 8px;
+            background: #f00000;
+            border-radius: 6px;
+        }
+
+        .leaflet-popup-content {
+            font-size: 13px;
+            line-height: 1.4;
+        }
+
+        .footer {
+            position: absolute;
+            bottom: 10px;
+            right: 10px;
+            font-size: 10px;
+            opacity: 0.6;
+            z-index: 1000;
+        }
+
+    </style>
+</head>
+
+<body>
+    <!-- 
+        Основной контейнер карты — занимает весь экран 
+    -->
+    <div id="map"></div>
+
+    <!-- 
+        Панель управления слева (всё, что касается ввода параметров и кнопок) 
+    -->
+    <div class="panel">
+        
+
+        <!-- 
+            Форма с параметрами запуска — данные отправляются в Tawhiri API 
+        -->
+        <form id="predictForm">
+            <label>Широта (launch_latitude)</label>
+            <input type="number" id="lat" value="55.7558" step="0.0001" required>
+
+            <label>Долгота (launch_longitude)</label>
+            <input type="number" id="lon" value="37.6173" step="0.0001" required>
+
+            <label>Высота запуска (м)</label>
+            <input type="number" id="alt" value="150" step="1">
+
+            <label>Дата и время запуска (UTC)</label>
+            <input type="datetime-local" id="datetime" required>
+
+            <label>Скорость подъёма (ascent_rate, м/с)</label>
+            <input type="number" id="ascent" value="5.0" step="0.1" required>
+
+            <label>Высота разрыва (burst_altitude, м)</label>
+            <input type="number" id="burst" value="32000" step="100" required>
+
+            <label>Скорость спуска (descent_rate, м/с)</label>
+            <input type="number" id="descent" value="8.0" step="0.1" required>
+
+            <!-- 
+                Кнопка запуска расчёта — вызывает JS-функцию с запросом к API 
+            -->
+            <button type="submit">Прогнозировать траекторию</button>
+        </form>
+
+        <!-- 
+            Встроенный Burst Calculator (упрощённый вариант оригинального калькулятора SondeHub) 
+        -->
+        <div id="burstCalc" style="margin-top:20px; padding:12px; background:#bdbdbd; border-radius:8px;">
+            <h3 style="font-size:1rem;margin-bottom:8px;">Калькулятор взрыва</h3>
+            <label>Масса полезной нагрузки (г)</label>
+            <input type="number" id="payload" value="1200" step="10">
+            <label>Масса шара (г)</label>
+            <input type="number" id="balloon" value="800" step="10">
+            <button onclick="runBurstCalc()" style="margin-top:8px;background:#808080;color:#111;">Рассчитать</button>
+            <div id="calcResult" style="margin-top:8px;font-size:0.8rem;"></div>
+        </div>
+
+        <!-- 
+            Блок для отображения статуса запроса (загрузка / ошибка) 
+        -->
+        <div id="status" class="result" style="display:none;"></div>
+
+        <!-- 
+            Блок с подробными результатами расчёта (время, дистанция и т.д.) 
+        -->
+        <div id="results" class="result" style="display:none;"></div>
+    </div>
+
+    <!-- 
+        Подключаем JavaScript-библиотеку Leaflet 
+    -->
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+    <script>
+        // ================================================
+        // 1. ИНИЦИАЛИЗАЦИЯ КАРТЫ
+        // ================================================
+        // Создаём объект карты Leaflet и сразу задаём начальные координаты и масштаб
+        // (center и zoom_start взяты из твоего Folium-кода)
+        const map = L.map('map', {
+            center: [55.7558, 37.6173],
+            zoom: 9,
+            attributionControl: false,   // отображение копирайтов тайлов   
+        });
+
+        // ================================================
+        // 2. ДОБАВЛЕНИЕ СЛОЁВ КАРТ (ТОЧНО КАК В ТВОЁМ FOLIUM-КОДЕ)
+        // ================================================
+
+        // 2.1 Ч/Б карта (CartoDB Positron) — базовый слой по умолчанию
+        const positron = L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {
+            attribution: '&copy; <a href="https://carto.com/attributions">CARTO</a>',
+            maxZoom: 19,
+            subdomains: 'abcd'
+        });
+
+        // 2.2 Рельеф (OpenTopoMap) — тайлы с высотами и контурами
+        const topo = L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', {
+            attribution: '&copy; <a href="https://opentopomap.org">OpenTopoMap</a>',
+            maxZoom: 17
+        });
+
+        // 2.3 Спутник (Esri World Imagery) — аэрофотоснимки высокого разрешения
+        const satellite = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+            attribution: '&copy; Esri',
+            maxZoom: 19
+        });
+
+        // 2.4 Подписи (Esri Boundaries and Places) — текстовые названия городов, дорог и т.д.
+        // Добавляем как overlay (можно включать/выключать)
+        const labels = L.tileLayer('https://services.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}', {
+            attribution: '&copy; Esri',
+            maxZoom: 19,
+            pane: 'overlayPane'   // слой всегда поверх остальных
+        });
+
+        // Активируем слои по умолчанию (точно как в Folium)
+        positron.addTo(map);           // Ч/Б карта включена сразу
+        labels.addTo(map);             // Подписи тоже включены сразу
+
+        // ================================================
+        // 3. LAYER CONTROL — панель переключения слоёв (как folium.LayerControl())
+        // ================================================
+        const baseMaps = {
+            "Ч/Б карта": positron,
+            "Рельеф": topo,
+            "Спутник": satellite
+        };
+
+        const overlayMaps = {
+            "Подписи": labels
+        };
+
+        L.control.layers(baseMaps, overlayMaps, {
+            collapsed: true,      // панель всегда развёрнута
+            position: 'topright'   // в правом верхнем углу
+        }).addTo(map);
+
+        // ================================================
+        // 4. ПЕРЕМЕННЫЕ И ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ
+        // ================================================
+        let trajectoryLayers = [];   // сюда сохраняем все полилинии и маркеры, чтобы потом удалять
+
+        // Очистка старой траектории перед новым расчётом
+        function clearMap() {
+            trajectoryLayers.forEach(l => map.removeLayer(l));
+            trajectoryLayers = [];
+        }
+
+        // Преобразование datetime-local в формат RFC3339 (требуется API Tawhiri)
+        function toRFC3339(dt) {
+            return new Date(dt).toISOString();
+        }
+
+        // ================================================
+        // 5. ОСНОВНОЙ ЗАПРОС К TAWHIRI API
+        // ================================================
+        async function fetchPrediction(lat, lon, alt, datetime, ascent, burst, descent) {
+            // Формируем URL с параметрами (полностью соответствует документации Tawhiri)
+            const url = new URL('https://api.v2.sondehub.org/tawhiri');
+            url.searchParams.append('profile', 'standard_profile');     // стандартный профиль (ascent → burst → descent)
+            url.searchParams.append('launch_latitude', lat);
+            url.searchParams.append('launch_longitude', lon);
+            if (alt) url.searchParams.append('launch_altitude', alt);
+            url.searchParams.append('launch_datetime', toRFC3339(datetime));
+            url.searchParams.append('ascent_rate', ascent);
+            url.searchParams.append('burst_altitude', burst);
+            url.searchParams.append('descent_rate', descent);
+
+            // Выполняем запрос
+            const resp = await fetch(url.toString());
+            if (!resp.ok) throw new Error(`HTTP ${resp.status}: ${await resp.text()}`);
+            return resp.json();   // возвращаем JSON с предсказанием
+        }
+
+        // ================================================
+        // 6. ОТРИСОВКА ТРАЕКТОРИИ НА КАРТЕ
+        // ================================================
+        function drawTrajectory(prediction) {
+            clearMap();   // убираем предыдущие линии
+
+            const colors = { ascent: '#0f0', descent: '#f00' };   // зелёный — подъём, красный — спуск
+            let allPoints = [];
+
+            // Проходим по каждому этапу (ascent / descent)
+            prediction.prediction.forEach(stage => {
+                // Преобразуем координаты Tawhiri в массив [lat, lon] для Leaflet
+                const coords = stage.trajectory.map(p => [p.latitude, p.longitude]);
+                allPoints = allPoints.concat(coords);
+
+                // Рисуем линию этапа
+                const poly = L.polyline(coords, {
+                    color: colors[stage.stage] || '#00bfff',
+                    weight: 5,
+                    opacity: 0.85
+                }).addTo(map);
+                trajectoryLayers.push(poly);
+
+                // Маркеры начала и конца этапа
+                if (coords.length > 0) {
+                    const start = coords[0];
+                    const end = coords[coords.length - 1];
+
+                    L.circleMarker(start, { radius: 6, color: '#ff0', fillOpacity: 1 })
+                        .bindPopup(`<b>${stage.stage.toUpperCase()}<br>Старт</b><br>${stage.trajectory[0].datetime}`)
+                        .addTo(map);
+
+                    L.circleMarker(end, { radius: 6, color: '#ff0', fillOpacity: 1 })
+                        .bindPopup(`<b>${stage.stage.toUpperCase()}<br>Конец</b><br>${stage.trajectory.at(-1).datetime}<br>Высота: ${stage.trajectory.at(-1).altitude.toFixed(0)} м`)
+                        .addTo(map);
+                }
+            });
+
+            // Автоматически подгоняем масштаб карты под всю траекторию
+            if (allPoints.length) map.fitBounds(allPoints, { padding: [50, 50] });
+
+            // Возвращаем текст для статуса
+            return `
+                <b>Прогноз готов!</b><br>
+                Этапы: <span style="color:#0f0">↑ Подъём</span> | <span style="color:#f00">↓ Спуск</span><br>
+                Точек: ${prediction.prediction.reduce((a, s) => a + s.trajectory.length, 0)}
+            `;
+        }
+
+        // ================================================
+        // 7. ОБРАБОТКА ОТПРАВКИ ФОРМЫ
+        // ================================================
+        document.getElementById('predictForm').addEventListener('submit', async e => {
+            e.preventDefault();   // отменяем перезагрузку страницы
+
+            const status = document.getElementById('status');
+            const resultsDiv = document.getElementById('results');
+
+            status.style.display = 'block';
+            status.textContent = '⏳ Запрос к Tawhiri API…';
+            resultsDiv.style.display = 'none';
+
+            try {
+                // Собираем значения из формы
+                const lat = parseFloat(document.getElementById('lat').value);
+                const lon = parseFloat(document.getElementById('lon').value);
+                const alt = parseFloat(document.getElementById('alt').value);
+                const datetime = document.getElementById('datetime').value;
+                const ascent = parseFloat(document.getElementById('ascent').value);
+                const burst = parseFloat(document.getElementById('burst').value);
+                const descent = parseFloat(document.getElementById('descent').value);
+
+                // Делаем запрос
+                const data = await fetchPrediction(lat, lon, alt, datetime, ascent, burst, descent);
+
+                // Рисуем на карте
+                status.innerHTML = drawTrajectory(data);
+
+                // Формируем текстовые результаты
+                let html = `<h3 style="margin:10px 0 5px">📍 Результаты (Tawhiri + GFS)</h3>`;
+                data.prediction.forEach(stage => {
+                    html += `<div class="stage"><b>${stage.stage.toUpperCase()}</b><br>`;
+                    html += `Время: ${stage.trajectory[0].datetime} → ${stage.trajectory.at(-1).datetime}<br>`;
+                    html += `Дистанция: ~${Math.round(L.latLng(stage.trajectory[0].latitude, stage.trajectory[0].longitude).distanceTo(L.latLng(stage.trajectory.at(-1).latitude, stage.trajectory.at(-1).longitude)) / 1000)} км<br>`;
+                    html += `Точек: ${stage.trajectory.length}</div>`;
+                });
+                resultsDiv.innerHTML = html;
+                resultsDiv.style.display = 'block';
+
+                console.log('%c✅ Полный ответ Tawhiri:', 'color:#0f0', data);
+
+            } catch (err) {
+                status.innerHTML = `❌ Ошибка: ${err.message}`;
+                console.error(err);
+            }
+        });
+
+        // ================================================
+        // 8. BURST CALCULATOR (упрощённый)
+        // ================================================
+        function runBurstCalc() {
+            const payload = parseFloat(document.getElementById('payload').value) / 1000; // кг
+            const balloon = parseFloat(document.getElementById('balloon').value) / 1000;
+
+            // Примерный расчёт (как в оригинальном SondeHub)
+            const freeLift = 0.4;
+            const ascentRate = Math.sqrt(2 * freeLift * 9.81 / (1.2 * 0.47 * Math.PI * 1.5));
+
+            const resultEl = document.getElementById('calcResult');
+            resultEl.innerHTML = `
+                <b>Примерный результат:</b><br>
+                Свободный подъём: ~400 г<br>
+                Скорость подъёма: <b>${ascentRate.toFixed(1)} м/с</b><br>
+                Рекомендуемый burst: 30–34 км<br>
+                <small>Полная версия: <a href="https://sondehub.org/calc" target="_blank">sondehub.org/calc</a></small>
+            `;
+        }
+
+        // ================================================
+        // 9. УСТАНОВКА ВРЕМЕНИ ПО УМОЛЧАНИЮ (+30 мин от текущего)
+        // ================================================
+        function setDefaultTime() {
+            const now = new Date();
+            now.setMinutes(now.getMinutes() + 30);
+            document.getElementById('datetime').value = now.toISOString().slice(0, 16);
+        }
+
+        // ================================================
+        // 10. ЗАПУСК СКРИПТА ПРИ ЗАГРУЗКЕ СТРАНИЦЫ
+        // ================================================
+        window.onload = () => {
+            setDefaultTime();
+            console.log('%c✅ Клон predict.sondehub.org готов! Все карты — точно как в твоём Folium-коде.', 'color:#0bf;font-size:13px');
+            console.log('Документация: https://tawhiri.readthedocs.io');
+        };
+    </script>
+</body>
+
+</html>

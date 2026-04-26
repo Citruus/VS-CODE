@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>ЦУП</title>
+    <script type="text/javascript" src="/eel.js"></script>
+    <link rel="stylesheet" href="style.css">
+    <link rel="icon" type="image/x-icon" href="/app_icon1.ico">
+</head>
+<body>
+    <h3>Введите ваше имя:</h3>
+    <input type="text" id="username" placeholder="Имя...">
+    <button onclick="sendToPython()">Отправить в Python</button>
+
+    <p id="response"></p>
+
+    <script>
+        async function sendToPython() {
+            // 1. Берем значение из input
+            let data = document.getElementById('username').value;
+
+            // 2. Вызываем функцию Python (она возвращает Promise)
+            let result = await eel.process_data(data)();
+
+            // 3. Выводим результат на экран
+            document.getElementById('response').innerText = result;
+        }
+    </script>
+</body>
+</html>
